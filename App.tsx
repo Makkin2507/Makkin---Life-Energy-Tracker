@@ -29,23 +29,39 @@ import {
 declare global {
   interface Window {
     jspdf: any;
+    electronAPI?: {
+      loadState: (filename: string) => Promise<any>;
+      saveState: (filename: string, state: any) => Promise<boolean>;
+    };
   }
 }
 
 // --- STORAGE UTILS ---
 const STORAGE_PREFIX = 'lifeEnergy_';
 const getStorageKey = (date: string) => `${STORAGE_PREFIX}${date}`;
+const getFilename = (date: string) => `${date}.json`;
 
-const loadStateForDate = (date: string): AppState => {
+const loadStateForDate = async (date: string): Promise<AppState> => {
   try {
-    const saved = localStorage.getItem(getStorageKey(date));
-    if (saved) return JSON.parse(saved);
+    if (window.electronAPI) {
+      const saved = await window.electronAPI.loadState(getFilename(date));
+      if (saved) return saved;
+    } else {
+      const saved = localStorage.getItem(getStorageKey(date));
+      if (saved) return JSON.parse(saved);
+    }
   } catch (e) { console.error(e); }
   return { ...DEFAULT_STATE, date: date };
 };
 
-const saveStateForDate = (date: string, state: AppState) => {
-  localStorage.setItem(getStorageKey(date), JSON.stringify(state));
+const saveStateForDate = async (date: string, state: AppState) => {
+  try {
+    if (window.electronAPI) {
+      await window.electronAPI.saveState(getFilename(date), state);
+    } else {
+      localStorage.setItem(getStorageKey(date), JSON.stringify(state));
+    }
+  } catch (e) { console.error(e); }
 };
 
 // --- REUSABLE UI COMPONENTS ---
@@ -177,7 +193,7 @@ const Toggle = ({ checked, onChange, label, disabled = false }: { checked: boole
 
 const App: React.FC = () => {
   const [currentDate, setCurrentDate] = useState(new Date().toISOString().split('T')[0]);
-  const [state, setState] = useState<AppState>(() => loadStateForDate(new Date().toISOString().split('T')[0]));
+  const [state, setState] = useState<AppState>(DEFAULT_STATE);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isGeneratingReport, setIsGeneratingReport] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
@@ -191,8 +207,17 @@ const App: React.FC = () => {
   const [reportEndDate, setReportEndDate] = useState(() => new Date().toISOString().split('T')[0]);
 
   // Effects
-  useEffect(() => setState(loadStateForDate(currentDate)), [currentDate]);
-  useEffect(() => saveStateForDate(currentDate, state), [state, currentDate]);
+  useEffect(() => {
+    const load = async () => {
+      const loadedState = await loadStateForDate(currentDate);
+      setState(loadedState);
+    };
+    load();
+  }, [currentDate]);
+
+  useEffect(() => {
+    saveStateForDate(currentDate, state);
+  }, [state, currentDate]);
 
   // Calculations
   const sleepScore = useMemo(() => calculateSleepScore(state.sleep), [state.sleep]);
